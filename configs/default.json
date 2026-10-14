@@ -1,0 +1,95 @@
+{
+  "seed": 42,
+  "simulation": {
+    "duration": 60.0,
+    "warmup": 10.0,
+    "step": 1.0,
+    "episodes": 100,
+    "eval_episodes": 10,
+    "max_paths": 3,
+    "packets_per_flow": 1
+  },
+  "network": {
+    "hosts": 8,
+    "switches": 4,
+    "servers": 4,
+    "link_capacity_mbps": 100.0,
+    "queue_packets": 30,
+    "service_resource_capacity": 1,
+    "link_capacities_mbps": {
+      "h0-s0": 60.0,
+      "s0-s1": 60.0,
+      "h1-s1": 60.0,
+      "h0-s2": 100.0,
+      "s2-s3": 100.0,
+      "h1-s3": 100.0,
+      "s1-s2": 40.0
+    }
+  },
+  "traffic": {
+    "mean_interarrival": 0.12,
+    "packet_size_kb": 64.0,
+    "priority": 1,
+    "burst_probability": 0.1,
+    "burst_multiplier": 5.0,
+    "scenario": "medium"
+  },
+  "rl": {
+    "gamma": 0.99,
+    "actor_lr": 0.0003,
+    "critic_lr": 0.001,
+    "hidden": 128,
+    "batch_size": 64,
+    "buffer_size": 30000,
+    "warmup_steps": 500,
+    "entropy_weight": 0.01,
+    "target_tau": 0.01
+  },
+  "reward": {
+    "throughput": 1.0,
+    "latency": 1.0,
+    "packet_loss": 1.0,
+    "jitter": 0.5,
+    "imbalance": 1.0,
+    "sla": 0.5
+  },
+  "experiments": {
+    "seeds": [
+      11,
+      22,
+      33,
+      44,
+      55,
+      66,
+      77,
+      88,
+      99,
+      111
+    ],
+    "scenarios": [
+      "low",
+      "medium",
+      "high",
+      "burst",
+      "periodic",
+      "dynamic"
+    ],
+    "algorithms": [
+      "shortest_path",
+      "round_robin",
+      "least_loaded",
+      "random_forest",
+      "lstm",
+      "actor_critic",
+      "bayesian_actor_critic",
+      "meta_actor_critic"
+    ],
+    "warmup_steps": 5
+  },
+  "advanced": {
+    "enable_migration": true,
+    "migration_cost_ms": 5.0,
+    "enable_multicontroller": true,
+    "controllers": 2
+  }
+}
