@@ -30,7 +30,7 @@ bdf=pd.DataFrame(brows); bdf['regime']=((bdf.util_bin+bdf.loss_bin+bdf.lat_bin)>
 rows=[]
 for scenario in cfg['experiments']['scenarios']:
     # Train RL on the scenario.
-    ac=ActorCriticAgent(15,3,cfg['rl'],cfg['seed']+sum(map(ord,scenario)))
+    ac=ActorCriticAgent(20,4,cfg['rl'],cfg['seed']+sum(map(ord,scenario)))
     for ep in range(20):
         e=LoadBalancingEnv(cfg,seed=cfg['seed']+ep,scenario=scenario); s=e.reset()
         while True:

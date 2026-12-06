@@ -2,62 +2,53 @@
 baselines.py — Traditional load-balancing policies for SDN comparison.
 
 Each class exposes:
-    select(env) -> int   (index into env.paths)
-
-Policies
---------
-1.  ShortestPathPolicy        – fewest hops
-2.  RoundRobinPolicy          – strict round-robin
-3.  WeightedRoundRobinPolicy  – round-robin weighted by inverse hop-count
-4.  LeastLoadedPolicy         – minimum bottleneck utilisation
-5.  RandomPolicy              – uniform random
-6.  ECMPHashPolicy            – hash(flow_id) mod n  (RFC 2992 ECMP)
-7.  PowerOfTwoChoicesPolicy   – sample 2, pick less-loaded (Vöckel 1994)
-8.  AdaptiveThresholdPolicy   – stay on path until util ≥ threshold, then switch
+    select(env) -> int   (index into env.valid_actions() / servers 0..3)
 """
-import random
 import hashlib
+import random
 
 
-# ---------------------------------------------------------------------------
-# 1. Shortest Path
-# ---------------------------------------------------------------------------
+def _n_actions(env) -> int:
+    if hasattr(env, "valid_actions"):
+        return max(len(env.valid_actions()), 1)
+    return max(len(getattr(env, "paths", [])), 1)
+
+
+def _loads(env):
+    if hasattr(env, "server_loads"):
+        return env.server_loads()
+    elapsed = max(getattr(env, "current_time", 0.0), 1e-9)
+    return [env.topology.path_utilization(p, elapsed) for p in env.paths]
+
+
 class ShortestPathPolicy:
-    """Always route via the path with the fewest hops."""
+    """Route via the target with minimum hop count (deterministic tie-break)."""
 
     def select(self, env) -> int:
-        return int(min(range(len(env.paths)), key=lambda i: len(env.paths[i])))
+        paths = getattr(env, "server_paths", None) or env.paths
+        return int(min(range(len(paths)), key=lambda i: len(paths[i])))
 
 
-# ---------------------------------------------------------------------------
-# 2. Round Robin
-# ---------------------------------------------------------------------------
 class RoundRobinPolicy:
-    """Cycle through all candidate paths in strict round-robin order."""
+    """Cycle through all servers/paths in strict round-robin order."""
 
     def __init__(self):
         self.i = 0
 
     def select(self, env) -> int:
-        n = max(len(env.paths), 1)
+        n = _n_actions(env)
         a = self.i % n
         self.i += 1
         return a
 
 
-# ---------------------------------------------------------------------------
-# 3. Weighted Round Robin
-# ---------------------------------------------------------------------------
 class WeightedRoundRobinPolicy:
-    """
-    Round-robin weighted inversely by path hop-count.
-    Shorter paths receive proportionally more traffic.
-    """
+    """Round-robin weighted inversely by hop count."""
 
     def __init__(self):
         self._seq = []
         self._pos = 0
-        self._last_npaths = -1
+        self._last_n = -1
 
     def _build_sequence(self, paths):
         lengths = [max(len(p) - 1, 1) for p in paths]
@@ -69,106 +60,93 @@ class WeightedRoundRobinPolicy:
         return seq
 
     def select(self, env) -> int:
-        n = len(env.paths)
-        if n != self._last_npaths:
-            self._seq = self._build_sequence(env.paths)
+        paths = getattr(env, "server_paths", None) or env.paths
+        n = len(paths)
+        if n != self._last_n:
+            self._seq = self._build_sequence(paths)
             self._pos = 0
-            self._last_npaths = n
+            self._last_n = n
         a = self._seq[self._pos % len(self._seq)]
         self._pos += 1
         return a
 
 
-# ---------------------------------------------------------------------------
-# 4. Least Loaded
-# ---------------------------------------------------------------------------
 class LeastLoadedPolicy:
-    """Pick the path whose bottleneck link is least utilised."""
+    """Pick the server/path with minimum current load."""
 
     def select(self, env) -> int:
-        elapsed = max(env.current_time, 1e-9)
-        return int(min(
-            range(len(env.paths)),
-            key=lambda i: env.topology.path_utilization(env.paths[i], elapsed),
-        ))
+        loads = _loads(env)
+        return int(min(range(len(loads)), key=lambda i: loads[i]))
 
 
-# ---------------------------------------------------------------------------
-# 5. Random
-# ---------------------------------------------------------------------------
+class LeastConnectionsPolicy:
+    """Pick the server with the fewest active + queued connections."""
+
+    def select(self, env) -> int:
+        if hasattr(env, "server_connections"):
+            conns = env.server_connections()
+            return int(min(range(len(conns)), key=lambda i: conns[i]))
+        return LeastLoadedPolicy().select(env)
+
+
 class RandomPolicy:
-    """Uniform random path selection – lower bound baseline."""
+    """Uniform random server selection — lower-bound baseline."""
 
     def __init__(self, seed: int = 42):
         self.r = random.Random(seed)
 
     def select(self, env) -> int:
-        return self.r.randrange(max(len(env.paths), 1))
+        return self.r.randrange(_n_actions(env))
 
 
-# ---------------------------------------------------------------------------
-# 6. ECMP / Hash
-# ---------------------------------------------------------------------------
 class ECMPHashPolicy:
     """
-    Equal-Cost Multi-Path: deterministically hashes the flow-ID to a path.
-    Stateless, zero coordination overhead — models hardware ECMP (RFC 2992).
+    Deterministic Flow-Hash ECMP baseline (DeepRLB / RFC 2992).
+    Hashes client/request ID modulo N (4 servers) deterministically.
     """
 
     @staticmethod
-    def _hash_flow(flow_id: int) -> int:
-        h = hashlib.md5(str(flow_id).encode()).hexdigest()
-        return int(h, 16)
+    def _hash_key(key: str) -> int:
+        return int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
+
+    def select_flow(self, flow, n_servers=4) -> int:
+        n = n_servers.n_servers if hasattr(n_servers, "n_servers") else int(n_servers)
+        flow_id = getattr(flow, "flow_id", flow)
+        client_id = getattr(flow, "client_id", "client-0")
+        return self._hash_key(f"{client_id}:{flow_id}") % max(n, 1)
 
     def select(self, env) -> int:
-        n = max(len(env.paths), 1)
-        flow_id = getattr(env.traffic, "i", 0)
-        return self._hash_flow(flow_id) % n
+        n = _n_actions(env)
+        flow_id = getattr(getattr(env, "traffic", None), "i", 0)
+        return self._hash_key(f"client-{flow_id % 64}:{flow_id}") % n
 
 
-# ---------------------------------------------------------------------------
-# 7. Power-of-Two Choices
-# ---------------------------------------------------------------------------
 class PowerOfTwoChoicesPolicy:
-    """
-    Sample two random paths; route to the less-loaded one.
-    Achieves O(log log n) worst-case load — used in Nginx, HAProxy, AWS ELB.
-    """
+    """Sample two random servers and pick the less-loaded one."""
 
     def __init__(self, seed: int = 42):
         self.r = random.Random(seed)
 
     def select(self, env) -> int:
-        n = len(env.paths)
+        loads = _loads(env)
+        n = len(loads)
         if n <= 1:
             return 0
         i, j = self.r.sample(range(n), 2)
-        elapsed = max(env.current_time, 1e-9)
-        u_i = env.topology.path_utilization(env.paths[i], elapsed)
-        u_j = env.topology.path_utilization(env.paths[j], elapsed)
-        return i if u_i <= u_j else j
+        return i if loads[i] <= loads[j] else j
 
 
-# ---------------------------------------------------------------------------
-# 8. Adaptive Threshold
-# ---------------------------------------------------------------------------
 class AdaptiveThresholdPolicy:
-    """
-    Stays on current path until its utilisation exceeds `threshold`,
-    then migrates to the globally least-loaded path.
-    Models reactive SDN controller re-routing (ONOS / OpenDaylight style).
-    """
+    """Stay on current server until load >= threshold, then switch to least-loaded."""
 
     def __init__(self, threshold: float = 0.70):
         self.threshold = threshold
         self.current = 0
 
     def select(self, env) -> int:
-        elapsed = max(env.current_time, 1e-9)
-        util = env.topology.path_utilization(env.paths[self.current], elapsed)
-        if util >= self.threshold:
-            self.current = int(min(
-                range(len(env.paths)),
-                key=lambda i: env.topology.path_utilization(env.paths[i], elapsed),
-            ))
+        loads = _loads(env)
+        if self.current >= len(loads):
+            self.current = 0
+        if loads[self.current] >= self.threshold:
+            self.current = int(min(range(len(loads)), key=lambda i: loads[i]))
         return self.current

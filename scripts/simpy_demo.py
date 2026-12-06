@@ -50,7 +50,7 @@ from sdn_rl.config import Config
 from sdn_rl.environment import LoadBalancingEnv
 from sdn_rl.baselines import (
     ShortestPathPolicy, RoundRobinPolicy, WeightedRoundRobinPolicy,
-    LeastLoadedPolicy, RandomPolicy, ECMPHashPolicy,
+    LeastLoadedPolicy, LeastConnectionsPolicy, RandomPolicy, ECMPHashPolicy,
     PowerOfTwoChoicesPolicy, AdaptiveThresholdPolicy,
 )
 
@@ -95,6 +95,7 @@ class SimData:
         # animated packet blobs: list of (path_idx, progress 0→1, alive)
         self.packets      = []
         self.step_count   = 0
+        self.MAX_PACKETS  = 40
 
     def record_step(self, t, utils, lat, loss, action):
         with self.lock:
@@ -105,8 +106,9 @@ class SimData:
             self.pkt_loss.append(loss)
             if action < len(self.action_hist):
                 self.action_hist[action] += 1
-            # spawn animated packet blob
             self.packets.append([action, 0.0, True])
+            if len(self.packets) > self.MAX_PACKETS:
+                self.packets = self.packets[-self.MAX_PACKETS:]
             self.step_count += 1
 
     def record_cum_reward(self, name, t, cum):
@@ -124,6 +126,7 @@ class SimData:
                     p[1] += speed
                     if p[1] >= 1.0:
                         p[2] = False
+            self.packets = [p for p in self.packets if p[2]]
 
 
 # ── topology node positions (for panel 1) ───────────────────────────────────
@@ -165,6 +168,7 @@ def run_simulation(data: SimData, cfg: dict, scenario: str, duration: float):
         ("Round Robin",      RoundRobinPolicy()),
         ("Weighted RR",      WeightedRoundRobinPolicy()),
         ("ECMP/Hash",        ECMPHashPolicy()),
+        ("Least Connections", LeastConnectionsPolicy()),
         ("Least Loaded",     LeastLoadedPolicy()),
         ("Pow-2 Choices",    PowerOfTwoChoicesPolicy(42)),
         ("Adapt. Threshold", AdaptiveThresholdPolicy(0.70)),

@@ -3,7 +3,7 @@
   "simulation": {
     "duration": 60.0,
     "warmup": 10.0,
-    "step": 1.0,
+    "step": 0.5,
     "episodes": 100,
     "eval_episodes": 10,
     "max_paths": 3,
@@ -15,6 +15,15 @@
     "servers": 4,
     "link_capacity_mbps": 100.0,
     "queue_packets": 30,
+    "max_queue_len": 16,
+    "max_conn": 4,
+    "request_timeout_s": 5.0,
+    "server_capacities_mbps": [60.0, 60.0, 60.0, 60.0],
+    "thermal_degradation": true,
+    "degrade_server_idx": 1,
+    "degrade_start_s": 20.0,
+    "degrade_end_s": 60.0,
+    "degrade_factor": 0.35,
     "service_resource_capacity": 1,
     "link_capacities_mbps": {
       "h0-s0": 60.0,
@@ -30,9 +39,16 @@
     "mean_interarrival": 0.12,
     "packet_size_kb": 64.0,
     "priority": 1,
+    "use_bimodal": true,
+    "mice_prob": 0.85,
+    "mice_size_kb_range": [10.0, 50.0],
+    "elephant_size_kb_range": [5120.0, 51200.0],
+    "elephant_pareto_alpha": 1.5,
     "burst_probability": 0.1,
-    "burst_multiplier": 5.0,
-    "scenario": "medium"
+    "burst_start_s": 15.0,
+    "burst_duration_s": 15.0,
+    "burst_multiplier": 3.0,
+    "scenario": "mixed"
   },
   "rl": {
     "gamma": 0.99,
@@ -43,14 +59,21 @@
     "buffer_size": 30000,
     "warmup_steps": 500,
     "entropy_weight": 0.01,
-    "target_tau": 0.01
+    "target_tau": 0.01,
+    "dqn_lr": 0.001,
+    "epsilon_start": 1.0,
+    "epsilon_end": 0.05,
+    "epsilon_decay": 0.995,
+    "target_update_steps": 50
   },
   "reward": {
     "throughput": 1.0,
     "latency": 1.0,
-    "packet_loss": 1.0,
+    "tail_latency": 0.8,
+    "packet_loss": 1.5,
     "jitter": 0.5,
     "imbalance": 1.0,
+    "queue_imbalance": 0.8,
     "sla": 0.5
   },
   "experiments": {
@@ -68,8 +91,10 @@
     ],
     "scenarios": [
       "low",
+      "normal",
       "medium",
       "high",
+      "mixed",
       "burst",
       "periodic",
       "dynamic"

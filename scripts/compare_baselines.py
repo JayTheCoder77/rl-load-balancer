@@ -40,7 +40,7 @@ from sdn_rl.config import Config
 from sdn_rl.environment import LoadBalancingEnv
 from sdn_rl.baselines import (
     ShortestPathPolicy, RoundRobinPolicy, WeightedRoundRobinPolicy,
-    LeastLoadedPolicy, RandomPolicy, ECMPHashPolicy,
+    LeastLoadedPolicy, LeastConnectionsPolicy, RandomPolicy, ECMPHashPolicy,
     PowerOfTwoChoicesPolicy, AdaptiveThresholdPolicy,
 )
 from sdn_rl.agent import ActorCriticAgent
@@ -50,14 +50,15 @@ from sdn_rl.agent import ActorCriticAgent
 # ──────────────────────────────────────────────────────────────────────────────
 
 METRICS = [
-    "episode_reward", "throughput_mbps", "latency",
-    "packet_loss", "jitter", "load_imbalance",
+    "episode_reward", "throughput_mbps", "latency", "p95_latency", "p99_latency",
+    "mice_fct_ms", "elephant_fct_ms", "packet_loss", "jitter", "load_imbalance",
+    "jains_fairness", "over_util_pct", "under_util_pct",
     "completed", "dropped", "sla_violations",
 ]
 
 ALGORITHM_ORDER = [
     "Random", "Shortest Path", "Round Robin",
-    "Weighted RR", "ECMP/Hash", "Least Loaded",
+    "Weighted RR", "ECMP/Hash", "Least Connections", "Least Loaded",
     "Pow-2 Choices", "Adapt. Threshold",
     "Actor-Critic RL",
 ]
@@ -69,6 +70,7 @@ PALETTE = {
     "Round Robin":        "#023047",
     "Weighted RR":        "#457b9d",
     "ECMP/Hash":          "#1d3557",
+    "Least Connections":  "#21867a",
     "Least Loaded":       "#2a9d8f",
     "Pow-2 Choices":      "#52b788",
     "Adapt. Threshold":   "#74c69d",
@@ -79,12 +81,14 @@ PALETTE = {
 def make_policies(seed: int, model_path: str):
     """Instantiate all policies. Returns list of (display_name, policy, is_rl)."""
     cfg = Config.load(os.path.join(ROOT, "configs", "default.json")).raw
-    agent = ActorCriticAgent(15, 3, cfg["rl"], seed)
-    loaded = False
+    probe = LoadBalancingEnv(cfg, seed=seed, scenario="mixed")
+    agent = ActorCriticAgent(probe.state_dim, probe.action_dim, cfg["rl"], seed)
     if model_path and os.path.isfile(model_path):
-        agent.load(model_path)
-        loaded = True
-        print(f"  ✓ Loaded checkpoint: {model_path}")
+        try:
+            agent.load(model_path)
+            print(f"  ✓ Loaded checkpoint: {model_path}")
+        except (ValueError, RuntimeError) as exc:
+            print(f"  ⚠ {exc} — Actor-Critic uses fresh weights")
     else:
         print(f"  ⚠ No checkpoint found – Actor-Critic uses random weights")
 
@@ -94,6 +98,7 @@ def make_policies(seed: int, model_path: str):
         ("Round Robin",        RoundRobinPolicy(),                False),
         ("Weighted RR",        WeightedRoundRobinPolicy(),        False),
         ("ECMP/Hash",          ECMPHashPolicy(),                  False),
+        ("Least Connections",  LeastConnectionsPolicy(),          False),
         ("Least Loaded",       LeastLoadedPolicy(),               False),
         ("Pow-2 Choices",      PowerOfTwoChoicesPolicy(seed),     False),
         ("Adapt. Threshold",   AdaptiveThresholdPolicy(0.70),     False),
@@ -107,13 +112,14 @@ def run_episode(cfg, scenario: str, seed: int, name: str, policy, is_rl: bool) -
     total_reward = 0.0
     actions = Counter()
     last_info: dict = {}
+    flow_router = policy.select_flow if isinstance(policy, ECMPHashPolicy) else None
     while True:
         action = (
             policy.select_action(state, env.valid_actions(), evaluate=True)
             if is_rl else policy.select(env)
         )
         actions[int(action)] += 1
-        state, reward, done, last_info = env.step(action)
+        state, reward, done, last_info = env.step(action, flow_router=flow_router)
         total_reward += reward
         if done:
             break
@@ -258,7 +264,7 @@ def main():
     parser.add_argument("--output",  default=os.path.join(ROOT, "results", "baseline_comparison.csv"))
     parser.add_argument("--seeds",   nargs="+", type=int, default=[101, 202, 303])
     parser.add_argument("--scenarios", nargs="+",
-                        default=["low", "medium", "high", "burst", "periodic", "dynamic"])
+                        default=["low", "normal", "medium", "high", "mixed", "burst", "periodic", "dynamic"])
     parser.add_argument("--quick",   action="store_true",
                         help="Quick smoke-test: 1 seed, 2 scenarios")
     args = parser.parse_args()
